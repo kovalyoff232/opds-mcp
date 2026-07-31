@@ -20,4 +20,3 @@ export class FlibustaError extends Error {
     this.name = "FlibustaError";
   }
 }
-

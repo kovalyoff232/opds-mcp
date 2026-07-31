@@ -144,4 +144,3 @@ describe("locked Flibusta catalog", () => {
     });
   });
 });
-
