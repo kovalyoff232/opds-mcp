@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { FLIBUSTA_FORMATS, type FlibustaCatalog } from "./flibusta.js";
 import { FlibustaError } from "./flibusta-errors.js";
+import { LibraryError, type LocalLibrary } from "./local-library.js";
 
 const flibustaFormatSchema = z.enum(FLIBUSTA_FORMATS);
 
@@ -30,14 +31,51 @@ const searchOutputSchema = z.object({
   truncated: z.boolean(),
 });
 
-const downloadOutputSchema = z.object({
-  status: z.enum(["downloaded", "already_present"]),
-  filePath: z.string(),
+const libraryBookSchema = z.object({
+  bookId: z.string(),
+  catalogBookId: z.string(),
+  title: z.string(),
+  authors: z.array(z.string()),
+  format: flibustaFormatSchema,
+  mediaType: z.string(),
   fileName: z.string(),
   bytes: z.number().int().nonnegative(),
-  contentType: z.string(),
   sha256: z.string(),
-  catalogBookId: z.string(),
+  chapterCount: z.number().int().positive(),
+  characters: z.number().int().positive(),
+  importedAt: z.string(),
+});
+
+const importOutputSchema = libraryBookSchema.extend({ status: z.enum(["imported", "already_indexed"]) });
+
+const contentsOutputSchema = z.object({
+  bookId: z.string(),
+  title: z.string(),
+  chapters: z.array(z.object({ position: z.number().int().nonnegative(), title: z.string(), characters: z.number().int().positive() })),
+});
+
+const readOutputSchema = z.object({
+  bookId: z.string(),
+  title: z.string(),
+  chapter: z.number().int().nonnegative(),
+  chapterTitle: z.string(),
+  offset: z.number().int().nonnegative(),
+  text: z.string(),
+  nextOffset: z.number().int().positive().optional(),
+});
+
+const librarySearchOutputSchema = z.object({
+  query: z.string(),
+  items: z.array(
+    z.object({
+      bookId: z.string(),
+      bookTitle: z.string(),
+      chapter: z.number().int().nonnegative(),
+      title: z.string(),
+      snippet: z.string(),
+      locator: z.object({ bookId: z.string(), chapter: z.number().int().nonnegative(), offset: z.number().int().nonnegative() }),
+    }),
+  ),
 });
 
 const errorOutputSchema = z.object({
@@ -53,7 +91,7 @@ function success(data: object) {
 }
 
 function failure(error: unknown) {
-  const code = error instanceof FlibustaError ? error.code : "INTERNAL_ERROR";
+  const code = error instanceof FlibustaError || error instanceof LibraryError ? error.code : "INTERNAL_ERROR";
   const message = error instanceof Error ? error.message : "Unexpected Flibusta profile error";
   const data = { code, message };
   return {
@@ -63,14 +101,14 @@ function failure(error: unknown) {
   };
 }
 
-export function registerFlibustaTools(server: McpServer, catalog: FlibustaCatalog): void {
+export function registerFlibustaTools(server: McpServer, catalog: FlibustaCatalog, library: LocalLibrary): void {
   server.registerTool(
     "flibusta_search",
     {
       title: "Search the locked Flibusta catalog",
       description:
         "Search Flibusta by title and/or author. Returns opaque candidate IDs and supported formats. " +
-        "Use flibusta_download with a returned candidateId; raw acquisition URLs are intentionally hidden.",
+        "Use library_import with a returned candidateId; raw acquisition URLs are intentionally hidden.",
       inputSchema: z.object({
         title: z.string().trim().min(2).max(300).optional(),
         author: z.string().trim().min(2).max(200).optional(),
@@ -90,32 +128,98 @@ export function registerFlibustaTools(server: McpServer, catalog: FlibustaCatalo
   );
 
   server.registerTool(
-    "flibusta_download",
+    "library_import",
     {
-      title: "Download a retained Flibusta candidate",
+      title: "Import a retained Flibusta candidate into the local library",
       description:
-        "Download one format advertised by flibusta_search. Accepts no URL, credentials, or output directory. " +
-        "The file is verified and stored under the server-configured download root without overwriting existing content.",
+        "Download, verify, extract and index one format advertised by flibusta_search. Accepts no URL, credentials, " +
+        "source file path or output directory. Returns a persistent local bookId for reading and full-text search.",
       inputSchema: z.object({
         candidateId: z.string().min(1).max(200),
         format: flibustaFormatSchema,
         suggestedName: z.string().trim().min(1).max(120).optional(),
       }),
-      outputSchema: z.union([downloadOutputSchema, errorOutputSchema]),
+      outputSchema: z.union([importOutputSchema, errorOutputSchema]),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     async (input) => {
       try {
         const result = await catalog.download(input);
-        return success({
-          status: result.status,
+        return success(await library.import({
           filePath: result.filePath,
           fileName: result.fileName,
           bytes: result.bytes,
-          contentType: result.contentType,
           sha256: result.sha256,
           catalogBookId: result.catalogBookId,
-        });
+          mediaType: result.contentType,
+          format: result.format,
+          fallbackTitle: input.suggestedName ?? result.title,
+          fallbackAuthors: result.authors,
+        }));
+      } catch (error) {
+        return failure(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "library_list",
+    {
+      title: "List books in the local library",
+      description: "List locally imported books with persistent IDs, authors, formats and chapter counts.",
+      inputSchema: z.object({ limit: z.number().int().min(1).max(500).optional() }),
+      outputSchema: z.union([z.object({ items: z.array(libraryBookSchema) }), errorOutputSchema]),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async (input) => {
+      try {
+        return success({ items: library.list(input) });
+      } catch (error) {
+        return failure(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "library_read",
+    {
+      title: "Read a local book by chapter and character offset",
+      description:
+        "With only bookId, returns the table of contents. With chapter, returns a bounded text slice and nextOffset.",
+      inputSchema: z.object({
+        bookId: z.string().min(1).max(200),
+        chapter: z.number().int().min(0).max(4_999).optional(),
+        offset: z.number().int().min(0).optional(),
+        maxChars: z.number().int().min(1).max(20_000).optional(),
+      }),
+      outputSchema: z.union([contentsOutputSchema, readOutputSchema, errorOutputSchema]),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async (input) => {
+      try {
+        return success(library.read(input));
+      } catch (error) {
+        return failure(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "library_search",
+    {
+      title: "Search text in the local library",
+      description: "Full-text search across all imported books or within one book. Returns snippets and stable locators.",
+      inputSchema: z.object({
+        query: z.string().trim().min(1).max(500),
+        bookId: z.string().min(1).max(200).optional(),
+        limit: z.number().int().min(1).max(50).optional(),
+      }),
+      outputSchema: z.union([librarySearchOutputSchema, errorOutputSchema]),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async (input) => {
+      try {
+        return success(library.search(input));
       } catch (error) {
         return failure(error);
       }

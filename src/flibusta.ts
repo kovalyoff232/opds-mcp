@@ -55,9 +55,15 @@ export interface FlibustaDownloadInput {
   suggestedName?: string;
 }
 
+export interface FlibustaDownloadedBook extends VerifiedDownload {
+  title: string;
+  authors: string[];
+  format: FlibustaFormat;
+}
+
 export interface FlibustaCatalog {
   search(input: FlibustaSearchInput): Promise<FlibustaSearchResult>;
-  download(input: FlibustaDownloadInput): Promise<VerifiedDownload>;
+  download(input: FlibustaDownloadInput): Promise<FlibustaDownloadedBook>;
 }
 
 export { FlibustaError as FlibustaCatalogError } from "./flibusta-errors.js";
@@ -214,7 +220,7 @@ export function createFlibustaCatalog(options: FlibustaCatalogOptions): Flibusta
       if (selected === undefined) {
         throw new FlibustaError("FORMAT_UNAVAILABLE", `Format ${input.format} was not advertised for this candidate`);
       }
-      return acquire({
+      const downloaded = await acquire({
         href: selected.href,
         declaredMediaType: selected.mediaType,
         suffix: selected.suffix,
@@ -222,6 +228,12 @@ export function createFlibustaCatalog(options: FlibustaCatalogOptions): Flibusta
         suggestedName: input.suggestedName ?? retainedCandidate.candidate.title,
         catalogBookId: retainedCandidate.candidate.catalogBookId,
       });
+      return {
+        ...downloaded,
+        title: retainedCandidate.candidate.title,
+        authors: retainedCandidate.candidate.authors,
+        format: input.format,
+      };
     },
   };
 }

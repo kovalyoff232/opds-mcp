@@ -1,7 +1,7 @@
 {
   "name": "opds-mcp",
-  "version": "0.1.0",
-  "description": "MCP server for browsing, searching and downloading books from OPDS catalogs",
+  "version": "0.2.0",
+  "description": "MCP server for finding, importing, reading and searching books from OPDS catalogs",
   "type": "module",
   "license": "AGPL-3.0-only",
   "bin": {
@@ -24,17 +24,26 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.0.0",
+    "better-sqlite3": "12.4.1",
     "fast-xml-parser": "5.10.1",
+    "he": "1.2.0",
     "ipaddr.js": "2.4.0",
+    "pdfjs-dist": "5.4.624",
     "undici": "7.29.0",
+    "yauzl": "3.4.0",
     "zod": "^4.4.3"
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.0.0",
+    "@types/better-sqlite3": "7.6.13",
+    "@types/he": "1.2.3",
     "@types/node": "^22.10.5",
+    "@types/yauzl": "2.10.3",
+    "@types/yazl": "3.3.1",
     "@vitest/coverage-v8": "4.1.10",
     "tsx": "^4.19.2",
     "typescript": "^5.7.3",
-    "vitest": "4.1.10"
+    "vitest": "4.1.10",
+    "yazl": "3.3.1"
   }
 }

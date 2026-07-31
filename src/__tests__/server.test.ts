@@ -7,6 +7,7 @@ import { InMemoryTransport, type CallToolResult } from "@modelcontextprotocol/se
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createServer } from "../server.js";
 import { FlibustaCatalogError, type FlibustaCatalog } from "../flibusta.js";
+import { createLocalLibrary } from "../local-library.js";
 
 const fixturesDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../fixtures");
 const read = (name: string) => readFileSync(path.join(fixturesDir, name), "utf-8");
@@ -58,33 +59,62 @@ describe("opds-mcp server (end-to-end over MCP)", () => {
         fileName: "book.epub",
         bytes: 4,
         contentType: "application/epub+zip",
-        sha256: "abcd",
+        sha256: "b".repeat(64),
         sourceUrl: "https://ru.flibusta.is/b/1/epub",
         catalogBookId: "1",
+        title: "Analysis",
+        authors: ["A. Author"],
+        format: "epub",
       })),
     };
-    const profileClient = await connectedClient({ profile: "flibusta", downloadDir, flibustaCatalog });
+    const library = createLocalLibrary({
+      databasePath: path.join(downloadDir, "library.sqlite"),
+      extractor: async () => ({
+        metadata: { title: "Analysis", authors: ["A. Author"] },
+        chapters: [{ position: 0, title: "Limits", text: "Limits and derivatives are central concepts." }],
+      }),
+    });
+    const profileClient = await connectedClient({ profile: "flibusta", downloadDir, flibustaCatalog, library });
 
     const { tools } = await profileClient.listTools();
 
-    expect(tools.map((tool) => tool.name).sort()).toEqual(["flibusta_download", "flibusta_search"]);
-    expect(tools.every((tool) => !("url" in (tool.inputSchema.properties ?? {})))).toBe(true);
+    expect(tools.map((tool) => tool.name).sort()).toEqual([
+      "flibusta_search",
+      "library_import",
+      "library_list",
+      "library_read",
+      "library_search",
+    ]);
+    const forbiddenInputs = ["url", "filePath", "sourcePath", "downloadDir", "username", "password"];
+    expect(
+      tools.every((tool) => forbiddenInputs.every((name) => !(name in (tool.inputSchema.properties ?? {})))),
+    ).toBe(true);
     expect(tools.every((tool) => tool.outputSchema !== undefined)).toBe(true);
 
     const result = await profileClient.callTool({ name: "flibusta_search", arguments: { title: "analysis" } });
     expect(result.structuredContent).toEqual({ request: { title: "analysis" }, items: [], truncated: false });
 
-    const downloadResult = await profileClient.callTool({
-      name: "flibusta_download",
+    const importResult = await profileClient.callTool({
+      name: "library_import",
       arguments: { candidateId: "candidate-1", format: "epub" },
     });
-    expect(downloadResult.structuredContent).not.toHaveProperty("sourceUrl");
-    expect(textOf(downloadResult)).not.toContain("/b/1/");
+    expect(importResult.structuredContent).toMatchObject({ status: "imported", title: "Analysis", chapterCount: 1 });
+    expect(importResult.structuredContent).not.toHaveProperty("sourceUrl");
+    expect(textOf(importResult)).not.toContain("/b/1/");
+    const bookId = (importResult.structuredContent as { bookId: string }).bookId;
+
+    const listResult = await profileClient.callTool({ name: "library_list", arguments: {} });
+    expect(listResult.structuredContent).toMatchObject({ items: [expect.objectContaining({ bookId, title: "Analysis" })] });
+    const readResult = await profileClient.callTool({ name: "library_read", arguments: { bookId, chapter: 0 } });
+    expect(readResult.structuredContent).toMatchObject({ chapter: 0, text: "Limits and derivatives are central concepts." });
+    const searchResult = await profileClient.callTool({ name: "library_search", arguments: { query: "derivatives" } });
+    expect(searchResult.structuredContent).toMatchObject({ items: [expect.objectContaining({ bookId, chapter: 0 })] });
 
     search.mockRejectedValueOnce(new FlibustaCatalogError("INVALID_INPUT", "bad search"));
     const errorResult = await profileClient.callTool({ name: "flibusta_search", arguments: { title: "analysis" } });
     expect(errorResult.isError).toBe(true);
     expect(errorResult.structuredContent).toEqual({ code: "INVALID_INPUT", message: "bad search" });
+    library.close();
   });
 
   it("opds_browse fetches and summarizes a catalog feed", async () => {

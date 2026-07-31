@@ -9,6 +9,7 @@ import { fetchText } from "./http-client.js";
 import { buildSearchUrl, parseOpenSearchDescription, pickBestTemplate } from "./opensearch.js";
 import { createFlibustaCatalog, type FlibustaCatalog } from "./flibusta.js";
 import { registerFlibustaTools } from "./flibusta-server.js";
+import { createLocalLibrary, type LocalLibrary } from "./local-library.js";
 import type { AuthOptions } from "./types.js";
 
 export interface ServerOptions {
@@ -22,6 +23,10 @@ export interface ServerOptions {
   profile?: "generic" | "flibusta";
   /** Test or embedding seam for the locked profile. */
   flibustaCatalog?: FlibustaCatalog;
+  /** Persistent local library seam for the locked profile. */
+  library?: LocalLibrary;
+  /** Directory containing the local library database. */
+  libraryDir?: string;
 }
 
 function defaultDownloadDir(): string {
@@ -117,7 +122,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
     return resolved;
   }
 
-  const server = new McpServer({ name: "opds-mcp", version: "0.1.0" });
+  const server = new McpServer({ name: "opds-mcp", version: "0.2.0" });
 
   if (profile === "flibusta") {
     const catalog =
@@ -125,7 +130,9 @@ export function createServer(options: ServerOptions = {}): McpServer {
       createFlibustaCatalog({
         downloadDir,
       });
-    registerFlibustaTools(server, catalog);
+    const libraryDir = path.resolve(options.libraryDir ?? process.env.OPDS_LIBRARY_DIR ?? path.join(downloadDir, ".opds-mcp"));
+    const library = options.library ?? createLocalLibrary({ databasePath: path.join(libraryDir, "library.sqlite") });
+    registerFlibustaTools(server, catalog, library);
     return server;
   }
 
