@@ -5,6 +5,9 @@ const parser = new XMLParser({
   attributeNamePrefix: "@_",
   removeNSPrefix: true,
   isArray: (tagName) => tagName === "Url",
+  // DTD/entity declarations are rejected before parsing. Keep decoding the
+  // five built-in XML entities used in ordinary attribute values.
+  processEntities: true,
 });
 
 export interface OpenSearchUrlTemplate {
@@ -14,6 +17,7 @@ export interface OpenSearchUrlTemplate {
 
 /** Parses an OpenSearch description document and returns its search URL templates. */
 export function parseOpenSearchDescription(xml: string): OpenSearchUrlTemplate[] {
+  if (/<!DOCTYPE|<!ENTITY/iu.test(xml)) throw new Error("OpenSearch DTD and entities are forbidden");
   const doc = parser.parse(xml);
   const root = doc["OpenSearchDescription"];
   if (!root) {

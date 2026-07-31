@@ -2,11 +2,11 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport, type CallToolResult } from "@modelcontextprotocol/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createServer } from "../server.js";
+import { FlibustaCatalogError, type FlibustaCatalog } from "../flibusta.js";
 
 const fixturesDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../fixtures");
 const read = (name: string) => readFileSync(path.join(fixturesDir, name), "utf-8");
@@ -45,6 +45,46 @@ describe("opds-mcp server (end-to-end over MCP)", () => {
   it("lists all four tools", async () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(["opds_browse", "opds_download", "opds_get_entry", "opds_search"]);
+    expect(tools.every((tool) => tool.outputSchema !== undefined)).toBe(true);
+  });
+
+  it("locked Flibusta profile exposes only candidate-based tools", async () => {
+    const search = vi.fn(async () => ({ request: { title: "analysis" }, items: [], truncated: false }));
+    const flibustaCatalog: FlibustaCatalog = {
+      search,
+      download: vi.fn(async () => ({
+        status: "downloaded",
+        filePath: path.join(downloadDir, "book.epub"),
+        fileName: "book.epub",
+        bytes: 4,
+        contentType: "application/epub+zip",
+        sha256: "abcd",
+        sourceUrl: "https://ru.flibusta.is/b/1/epub",
+        catalogBookId: "1",
+      })),
+    };
+    const profileClient = await connectedClient({ profile: "flibusta", downloadDir, flibustaCatalog });
+
+    const { tools } = await profileClient.listTools();
+
+    expect(tools.map((tool) => tool.name).sort()).toEqual(["flibusta_download", "flibusta_search"]);
+    expect(tools.every((tool) => !("url" in (tool.inputSchema.properties ?? {})))).toBe(true);
+    expect(tools.every((tool) => tool.outputSchema !== undefined)).toBe(true);
+
+    const result = await profileClient.callTool({ name: "flibusta_search", arguments: { title: "analysis" } });
+    expect(result.structuredContent).toEqual({ request: { title: "analysis" }, items: [], truncated: false });
+
+    const downloadResult = await profileClient.callTool({
+      name: "flibusta_download",
+      arguments: { candidateId: "candidate-1", format: "epub" },
+    });
+    expect(downloadResult.structuredContent).not.toHaveProperty("sourceUrl");
+    expect(textOf(downloadResult)).not.toContain("/b/1/");
+
+    search.mockRejectedValueOnce(new FlibustaCatalogError("INVALID_INPUT", "bad search"));
+    const errorResult = await profileClient.callTool({ name: "flibusta_search", arguments: { title: "analysis" } });
+    expect(errorResult.isError).toBe(true);
+    expect(errorResult.structuredContent).toEqual({ code: "INVALID_INPUT", message: "bad search" });
   });
 
   it("opds_browse fetches and summarizes a catalog feed", async () => {

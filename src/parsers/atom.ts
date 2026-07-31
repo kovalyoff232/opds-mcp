@@ -10,6 +10,9 @@ const parser = new XMLParser({
   removeNSPrefix: true,
   trimValues: true,
   isArray: (tagName) => ARRAY_TAGS.has(tagName),
+  // Custom entities are rejected before parsing; built-in XML entities still
+  // need decoding for backwards-compatible catalog text such as `&amp;`.
+  processEntities: true,
 });
 
 function asArray<T>(value: T | T[] | undefined): T[] {
@@ -59,7 +62,7 @@ function parseEntry(raw: RawNode): OpdsEntry {
     id: textOf(raw["id"]) ?? "",
     title: textOf(raw["title"]) ?? "Untitled",
     updated: textOf(raw["updated"]),
-    published: textOf(raw["published"]),
+    published: textOf(raw["published"]) ?? textOf(raw["issued"]),
     summary: textOf(raw["summary"]),
     content: textOf(raw["content"]),
     authors,
@@ -72,6 +75,7 @@ function parseEntry(raw: RawNode): OpdsEntry {
 
 /** Parses an OPDS 1.x catalog document (Atom + XML) into the normalized feed shape. */
 export function parseAtomFeed(xml: string): OpdsFeed {
+  if (/<!DOCTYPE|<!ENTITY/iu.test(xml)) throw new Error("OPDS DTD and entities are forbidden");
   const doc = parser.parse(xml);
   const feed = doc["feed"] ?? doc["entry"];
   if (!feed) {

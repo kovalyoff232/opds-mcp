@@ -30,4 +30,12 @@ describe("OpenSearch", () => {
   it("throws on a document that is not an OpenSearchDescription", () => {
     expect(() => parseOpenSearchDescription("<foo/>")).toThrow(/OpenSearchDescription/);
   });
+
+  it("rejects DTD and custom entity declarations", () => {
+    expect(() =>
+      parseOpenSearchDescription(
+        `<!DOCTYPE OpenSearchDescription [<!ENTITY x "expanded">]><OpenSearchDescription><ShortName>&x;</ShortName></OpenSearchDescription>`,
+      ),
+    ).toThrow(/DTD and entities are forbidden/);
+  });
 });

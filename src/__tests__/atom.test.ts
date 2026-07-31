@@ -44,6 +44,22 @@ describe("parseAtomFeed", () => {
     expect(feed.entries[0]!.links.some((l) => l.rel.includes("acquisition"))).toBe(true);
   });
 
+  it("maps legacy dcterms:issued when Atom published is absent", () => {
+    const feed = parseAtomFeed(`
+      <feed xmlns="http://www.w3.org/2005/Atom" xmlns:dcterms="http://purl.org/dc/terms/">
+        <entry><id>book-1</id><title>Analysis</title><dcterms:issued>1970</dcterms:issued></entry>
+      </feed>
+    `);
+
+    expect(feed.entries[0]?.published).toBe("1970");
+  });
+
+  it("rejects DTD and custom entity declarations", () => {
+    expect(() =>
+      parseAtomFeed(`<!DOCTYPE feed [<!ENTITY x "expanded">]><feed><title>&x;</title></feed>`),
+    ).toThrow(/DTD and entities are forbidden/);
+  });
+
   it("throws a clear error for non-feed XML", () => {
     expect(() => parseAtomFeed("<html><body>not a feed</body></html>")).toThrow(/does not look like an Atom\/OPDS feed/);
   });
