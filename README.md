@@ -16,19 +16,24 @@ Flibusta profile while preserving the original generic OPDS behavior.
 | Profile | Select with | Exposed tools | Intended use |
 | --- | --- | --- | --- |
 | Generic OPDS | unset `OPDS_PROFILE` or set it to `generic` | `opds_browse`, `opds_search`, `opds_get_entry`, `opds_download` | Browse caller-selected OPDS 1.x/2.0 catalogs, including authenticated catalogs. |
-| Locked Flibusta | `OPDS_PROFILE=flibusta` | `flibusta_search`, `flibusta_download` | Search the fixed Flibusta catalog and download a retained result without accepting caller-selected URLs, credentials, or directories. |
+| Locked Flibusta library | `OPDS_PROFILE=flibusta` | `flibusta_search`, `library_import`, `library_list`, `library_read`, `library_search` | Find books, import verified text into a persistent local library, read chapters and search citations without caller-selected URLs or paths. |
 
 The generic profile is the default for upstream compatibility. The two tool surfaces are not
-mixed: selecting the Flibusta profile exposes exactly its two locked tools.
+mixed: selecting the Flibusta profile exposes only its locked catalog and local-library tools.
 
-## Locked Flibusta tools
+## Locked Flibusta library tools
 
 - **`flibusta_search`** searches by `title`, `author`, or both. It returns supported book formats
   and a short-lived opaque `candidateId`, not the raw acquisition URL. Optional `limit` and
   `maxPages` inputs are bounded.
-- **`flibusta_download`** accepts a `candidateId`, one format advertised by the search result,
-  and an optional safe `suggestedName`. It does not accept a URL, credentials, or output
-  directory.
+- **`library_import`** accepts a `candidateId`, one advertised format and an optional safe
+  `suggestedName`. It downloads, verifies, extracts and indexes the book. It accepts no URL,
+  credentials, source path or output directory.
+- **`library_list`** lists persistent local books with `bookId`, authors, format and chapter count.
+- **`library_read`** returns a table of contents or up to 20,000 characters from one chapter,
+  including `nextOffset` for continuation.
+- **`library_search`** uses SQLite FTS5 across all local books or one `bookId`, returning snippets
+  and a `bookId`/chapter/character-offset locator.
 
 Supported formats are EPUB, zipped FB2 (`FB2.ZIP`), and PDF. A candidate is retained in memory
 for 15 minutes. It is lost when the server restarts; search again if it expires.
@@ -37,9 +42,11 @@ for 15 minutes. It is lost when the server restarts; search again if it expires.
 
 1. Call `flibusta_search` with a title and/or author.
 2. Choose one returned item and one of its advertised formats.
-3. Call `flibusta_download` with that item's `candidateId` and format.
-4. The server downloads, validates, hashes, and publishes the file under
-   `OPDS_DOWNLOAD_DIR` without overwriting different existing content.
+3. Call `library_import` with that item's `candidateId` and format.
+4. Use `library_read` or `library_search` with the returned persistent `bookId`.
+
+The SQLite database defaults to `<OPDS_DOWNLOAD_DIR>/.opds-mcp/library.sqlite`. Imported books
+survive server restarts and identical content is deduplicated by SHA-256.
 
 ## Generic OPDS tools
 
@@ -87,7 +94,8 @@ from its GitHub branch:
       ],
       "env": {
         "OPDS_PROFILE": "flibusta",
-        "OPDS_DOWNLOAD_DIR": "/absolute/path/to/save/books"
+        "OPDS_DOWNLOAD_DIR": "/absolute/path/to/save/books",
+        "OPDS_LIBRARY_DIR": "/absolute/path/to/library-state"
       }
     }
   }
@@ -150,6 +158,8 @@ Example for Claude Desktop / Claude Code (`claude_desktop_config.json` or `.mcp.
 - **`OPDS_PROFILE`** selects `generic` (default) or `flibusta`.
 - **`OPDS_DOWNLOAD_DIR`** is the server-controlled download root for either profile. It defaults
   to a directory under the OS temporary directory.
+- **`OPDS_LIBRARY_DIR`** contains the locked profile's persistent SQLite index. It defaults to
+  `.opds-mcp` under `OPDS_DOWNLOAD_DIR`.
 - **`OPDS_BASE_URL`** is the generic profile's default catalog URL when a call omits `url`.
 - **`OPDS_USERNAME` / `OPDS_PASSWORD`** are fallback Basic Auth credentials for generic tools.
   They are ignored by the locked Flibusta tool contract.
@@ -178,7 +188,11 @@ catalog metadata or downloaded books are trustworthy.
   content types;
 - downloads use a private `.part` file, compute SHA-256 while streaming, remove failed partials,
   and never overwrite a different existing file;
-- downloaded publications are not executed, rendered, unpacked, or indexed.
+- downloaded publications are never executed or rendered;
+- EPUB/FB2 ZIP extraction is in-memory and bounded by entry count, per-entry size and total text;
+- PDF extraction is bounded by page count and total text; image-only books require OCR, which is
+  not included;
+- one `library_read` call returns at most 20,000 characters.
 
 See [SECURITY.md](SECURITY.md) for the trust model and vulnerability reporting instructions.
 

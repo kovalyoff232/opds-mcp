@@ -10,9 +10,9 @@ arbitrary URLs, credentials, or output paths.
 
 ```text
 OPDS_PROFILE=flibusta
--> only flibusta_search and flibusta_download are exposed
+-> flibusta_search plus library_import/list/read/search are exposed
 -> catalog origins and redirect hosts are fixed by policy
--> download accepts candidateId + advertised format, never a URL
+-> import accepts candidateId + advertised format, never a URL or source path
 -> bytes are streamed into a temporary file
 -> size, MIME, signature and SHA-256 are checked
 -> the final file is published without overwriting an existing file
@@ -138,16 +138,19 @@ Implemented in the branch:
 - MIME/signature validation, SHA-256 and no-clobber publication;
 - hostile network, content, XML, candidate and filesystem test cases;
 - SDK v2 schemas and dual-era stdio entrypoint;
+- persistent SQLite library with transactional chapter and FTS indexing;
+- bounded EPUB, FB2.ZIP and PDF text extraction;
+- local list, chapter reading and full-text search tools;
 - fork-specific README and security policy.
 
-Verified locally on Node 22 and, for typecheck/tests, Node 20.18.1:
+Verified locally on Node 22, with a clean packed bootstrap on Node 20.18.1:
 
 - typecheck and production build;
-- 62 tests, including modern and 2025-era stdio child processes;
-- coverage run at 81.05% statements and 84.4% lines;
+- 74 tests, including modern and 2025-era stdio child processes;
+- coverage run at 82.13% statements and 86.31% lines;
 - full and production-only audits with zero vulnerabilities;
 - packed-tarball install smoke for both generic and locked tool surfaces;
-- live Flibusta title search and verified EPUB acquisition.
+- live Flibusta EPUB import, chapter extraction and SQLite FTS search.
 
 Still pending before release can be declared complete:
 
@@ -157,7 +160,7 @@ Still pending before release can be declared complete:
 ## Definition of done
 
 - existing generic tests remain green;
-- locked profile exposes exactly two tools;
+- locked profile exposes only catalog search and local-library tools;
 - no locked-profile tool accepts URL, credentials, or output directory;
 - hostile XML, redirect, candidate and filesystem cases fail closed;
 - no high or critical production dependency advisories;

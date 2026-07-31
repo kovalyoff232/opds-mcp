@@ -26,13 +26,14 @@ use Basic Auth. The locked Flibusta profile has a narrower trust model:
 - verified atomic writes inside one configured directory.
 
 Catalog metadata and downloaded publications are always untrusted data. The
-server does not execute, render, unpack, or index downloaded publications.
+server never executes or renders downloaded publications. Locked imports parse
+only bounded text into a local SQLite index.
 
 ## Locked Flibusta boundaries
 
 The locked profile is enabled only with `OPDS_PROFILE=flibusta`. It exposes
-`flibusta_search` and `flibusta_download`; generic OPDS tools are not registered
-in that process.
+`flibusta_search` plus local `library_import`, `library_list`, `library_read`
+and `library_search`; generic OPDS tools are not registered in that process.
 
 The profile enforces these bounds:
 
@@ -51,8 +52,14 @@ The profile enforces these bounds:
 - compatible MIME type plus ZIP or PDF signature validation;
 - streaming SHA-256, private temporary files and no overwrite of different
   existing content.
+- ZIP extraction never writes archive entries to disk and rejects encrypted,
+  excessive, duplicate or unsafe entries;
+- DTD and custom entity declarations are rejected before EPUB/FB2 XML parsing;
+- extracted text is capped and persisted only in the local SQLite library;
+- library tools accept persistent book IDs, never source URLs or source paths.
 
 The profile does not authenticate Flibusta as a publisher, scan publications
-for malware, verify EPUB/FB2 archive internals, or establish that catalog
-metadata is accurate. Keep downloads in a non-executable directory and inspect
-them with the reader or security controls appropriate to the local system.
+for malware, perform OCR, or establish that catalog metadata is accurate. EPUB
+and FB2 structures are parsed only far enough to extract bounded text. Keep
+downloads in a non-executable directory and inspect them with controls
+appropriate to the local system.
